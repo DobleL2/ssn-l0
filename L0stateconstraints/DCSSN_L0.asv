@@ -1,0 +1,264 @@
+% SSN for optimal control problems with fractional penalization term
+%  with smoothing step
+function [u,y,phi,mu,w,zeta,Cost,DATA,iter,M,I_M]=DCSSN_L0(Yd,n,gamma,alpha,beta,lambda,tol,u,c1,c2)    
+    m=n*n;
+    h= 1/(n+1);
+    LAP = neumann_laplacian(n)/h^2 + I;
+    [M,I_M] = int_pmedio(n);
+     
+    
+    if isempty(u) 
+         u=ones(n*n,1);
+         %u=correction(u,m,q,gamma,delta);
+    end
+    beta = beta*gamma;
+    % Inicialization
+    % --------------
+            y=LAP\u;
+            mu=ones(m,1)*0;     
+            zeta=ones(m,1)*0.1;
+            ya=0;
+            yb=0.1;
+            phi=LAP\(y-Yd-mu); 
+            Sh=LAP;
+            iter=0;
+            %s=(alpha/(beta*q*(1-q)))^(1/(q-2)); %jump bound
+     
+       
+            Cost = (0.5)*(y-Yd)'*M*(y-Yd)+(alpha/2)*(u'*M*u)+ beta * I_M'*(l0(u)) ;
+            C2 = (0.5)*(y-Yd)'*M*(y-Yd)+(alpha/2)*(u'*M*u)+ beta * I_M'*(l0reg(u,1/epsilon)) ;
+            I=speye(m,m);
+            CCT=I;
+            O = sparse(m,m);
+            stopping=1;
+   
+            w =d_h(u,gamma);
+            
+            F1 = Sh*y-u;
+            F2 = Sh*phi - y + Yd - mu;
+            F3 = alpha*CCT*u + phi + zeta-beta*w + lambda*mu  ;
+            F4 = mu-max(0,c1*(lambda*u+y-yb) + mu)-min(0,c1*(lambda*u+y-ya) + mu);  % Control Constraints 
+            F5 = u-max(0,u+c2*(zeta-delta*beta))-min(0,u+c2*(zeta+ delta*beta));  % Sparsity
+     
+            F=[F1;F2;F3;F4;F5];
+        
+            DATA=[sum(u==0),  stopping, Cost, C2, sqrt(w'*M*w) , norm(F)];
+    
+    % Iterative process
+    % -----------------
+        while  iter<=100 && stopping >tol 
+
+                 iter=iter+1;
+
+                %[w,dw_u] = correction(u,m,q,gamma,delta);  
+                
+                % Active sets
+                % -----------
+                    ACT1=spdiags(spones(max(0, c1*(lambda*u+y-yb) + mu)),0,m,m);
+                    ACT2=spdiags(spones(min(0, c1*(lambda*u+y-ya) + mu)),0,m,m);
+                    ACTR= ACT1+ACT2;
+                    ACT3=spdiags(spones(max(0, u + c2*(zeta-delta*beta) )),0,m,m); %revisar
+                    ACT4=spdiags(spones(min(0, u + c2*(zeta+delta*beta))),0,m,m);
+                    ACTS=ACT3+ACT4;            
+                     
+
+                % Generalized Newton Derivative
+                % -----------------------------
+
+
+                    %      y          phi    u            mu                  zeta                    w  
+                    % -------------------------------------------------------------------------------------------------------------
+
+                     G=[  Sh           O     -I               O                     O                              ;...                        
+                         -I            Sh     O              -I                     O                              ;...
+                          O            I     alpha*I          lambda*I              I                              ;...    
+                         -c1*ACTR      O     -c1*lambda*ACTR  (I-ACTR)              O                             ;...         
+                          O            O     I-ACTS           O                     -c2*ACTS                      ];...              
+
+
+                % Right hand side                    %quitar w
+                % ---------------
+                    F1 = Sh*y-u;
+                    F2 = Sh*phi - y + Yd - mu;
+                    F3 = alpha*CCT*u + phi + zeta-beta*w + lambda*mu  ;
+                    F4 = mu-max(0,c1*(lambda*u+y-yb) + mu)-min(0,c1*(lambda*u+y-ya) + mu);  
+                    F5 = u-max(0,u+c2*(zeta-delta*beta))-min(0,u+c2*(zeta+ delta*beta));%cambiar de signo
+                    F=[F1;F2;F3;F4;F5];
+
+                % Updating
+                % ---------------
+                    y_p_mu_u_w = G\-F;
+
+                    u_old=u;  y_old=y;  phi_old=phi; w_old=w; mu_old=mu; zeta_old=zeta;   
+
+                    y0=y_old+y_p_mu_u_w(1:m);           
+                    phi0=phi_old+y_p_mu_u_w(m+1:2*m);
+                    u0=u_old+y_p_mu_u_w(2*m+1:3*m);
+                    mu0=mu_old+y_p_mu_u_w(3*m+1:4*m); 
+                    zeta0=zeta_old+y_p_mu_u_w(4*m+1:5*m);
+                    %w0=w_old+y_p_mu_u_w(5*m+1:end);
+
+                    % Smoothing step %%% No nos sirve en este momento
+                     y=y0;
+                     u=u0;
+                     phi=phi0;
+                     mu=mu0;
+                     zeta=zeta0;
+                     %for i=1:m
+                     %  if abs(u(i))<s
+                     %      u(i)=0;
+                     %  end
+                     %end
+                     %u(abs(u)<s)=0;
+                     w = beta*d_h(u,1/epsilon);         
+                     % ---------------
+                      %y =  Sh\u0;
+                      %mu = (max(0,c1*(lambda*u0+y0-yb)+mu0)+min(0,c1*(lambda*u0+y0-ya)+mu0));
+                      %phi =  Sh\(y0-Yd-mu);
+                      %z =  lambda*u0 + beta*w0 - phi0 - alpha*u0;
+                       %                 
+                      %zeta  =min(delta*beta,max(-delta*beta,zeta));
+                      %u= max(0, u0 + c2*(zeta0-beta*delta)) + min(0,u0 + c2* (zeta0+beta*delta));
+                      %w  =   correction(u,m,q,gamma,delta);
+                
+
+                % Globalization
+                % -------------
+                    % From ito&kunich Book
+                    % gamma  (0,1), sigma in (0, bar{sigma}) 
+                    % bar(sigma)<=2 , & sigma<gamma
+                    arm_gamma=0.9;     %gamma
+                    arm_sigma=1.9;      %sigma
+                    const_b=1;        %b debe ser mayor a la cota de la inversa de la derivada generalizada de F
+                    %constantes de armijos
+                    arm_alpha=0.9;      % Armijo's step
+                    
+                    l=0;
+            
+                    bu0 = u0; %lado derecho a partir de u 
+                    byyd0 = y0-Yd + mu0 ;
+                    [w0, dw0]=correction(u0,m,q,gamma,delta); %w=j(u) eq 4e
+                    
+                    F10 = Sh*y0-bu0;
+                    F20 = Sh*phi0 - byyd0;
+                    F30 = alpha*CCT*u0 + phi0 + zeta0 -beta*w0  + lambda*mu0 ;
+                    F40 = mu0-max(0,c1*(lambda*u0+y0-yb) + mu0)-min(0,c1*(lambda*u0+y0-ya) + mu0);
+                    F50 = u0-max(0,u0+c2*(zeta0-delta*beta))-min(0,u0+c2*(zeta0+ delta*beta));
+                    F0=[F10;F20;F30;F40;F50];
+                    
+                    if norm(F0)<arm_gamma*norm(F)
+                        l=0;
+                    else
+                        l=1;
+                       
+                        y0    =y_old    +    arm_alpha^l*y_p_mu_u_w(1:m);           
+                        phi0  =phi_old  +    arm_alpha^l*y_p_mu_u_w(m+1:2*m);
+                        u0    =u_old    +    arm_alpha^l*y_p_mu_u_w(2*m+1:3*m);
+                        mu0   =mu_old   +    arm_alpha^l*y_p_mu_u_w(3*m+1:4*m); 
+                        zeta0 =zeta_old +    arm_alpha^l*y_p_mu_u_w(4*m+1:5*m);
+                        
+                        bu0 =  u0; %lado derecho a partir de u
+                         
+                        byyd0 = y0-Yd + mu0 ;
+                         
+                        [w0 dw0]=correction(u0,m,q,gamma,delta);
+                        
+                        F10 = Sh*y0-bu0;
+                        F20 = Sh*phi0 - byyd0;
+                        F30 = alpha*CCT*u0 + phi0 + zeta0 -beta*w0  + lambda*mu0 ;
+                        F40 = mu0-max(0,c1*(lambda*u0+y0-yb) + mu0)-min(0,c1*(lambda*u0+y0-ya) + mu0);
+                        F50 = u0-max(0,u0+c2*(zeta0-delta*beta))-min(0,u0+c2*(zeta0+ delta*beta));
+                        F0=[F10;F20;F30;F40;F50];
+                        
+                        while norm(F0)^2-norm(F)^2>-arm_sigma*arm_alpha^l*norm(F)^2
+                            l=l+1;
+                            if l>=40
+                                break
+                            else
+                                
+                                y0    =y_old    +    arm_alpha^l*y_p_mu_u_w(1:m);
+                                phi0  =phi_old  +    arm_alpha^l*y_p_mu_u_w(m+1:2*m);
+                                u0    =u_old    +    arm_alpha^l*y_p_mu_u_w(2*m+1:3*m);
+                                mu0   =mu_old   +    arm_alpha^l*y_p_mu_u_w(3*m+1:4*m);
+                                zeta0 =zeta_old +    arm_alpha^l*y_p_mu_u_w(4*m+1:5*m);
+                                
+                                bu0 =  u0; %lado derecho a partir de u
+                                
+                                byyd0 = y0-Yd + mu0 ;
+                                 
+                                [w0 dw0]=correction(u0,m,q,gamma,delta);
+                                
+                                F10 = Sh*y0-bu0;
+                                F20 = Sh*phi0 - byyd0;
+                                F30 = alpha*CCT*u0 + phi0 + zeta0 -beta*w0  + lambda*mu0 ;
+                                F40 = mu0-max(0,c1*(lambda*u0+y0-yb) + mu0)-min(0,c1*(lambda*u0+y0-ya) + mu0);
+                                F50 = u0-max(0,u0+c2*(zeta0-delta*beta))-min(0,u0+c2*(zeta0+ delta*beta));
+                                F0=[F10;F20;F30;F40;F50];
+                            end
+                        end
+                    end
+                    
+
+
+                % Collecting data and computing quantities of interest
+                % ----------------------------------------------------
+                     stopping =  sqrt(y_p_mu_u_w(1:m)'*M*y_p_mu_u_w(1:m))+sqrt(y_p_mu_u_w(m+1:2*m)'*M*y_p_mu_u_w(m+1:2*m))+...
+                                    sqrt(y_p_mu_u_w(2*m+1:3*m)'*M*y_p_mu_u_w(2*m+1:3*m))+sqrt(y_p_mu_u_w(3*m+1:4*m)'*M*y_p_mu_u_w(3*m+1:4*m))+...
+                                    sqrt(y_p_mu_u_w(4*m+1:5*m)'*M*y_p_mu_u_w(4*m+1:5*m));%+sqrt(y_p_mu_u_w(5*m+1:end)'*M*y_p_mu_u_w(5*m+1:end));
+
+                    F1 = Sh*y-u;
+                    F2 = Sh*phi - y + Yd - mu;
+                    F3 = alpha*CCT*u + phi + zeta-beta*w + lambda*mu  ;
+                    F4 = mu-max(0,c1*(lambda*u+y-yb) + mu)-min(0,c1*(lambda*u+y-ya) + mu);
+                    F5 = u-max(0,u+c2*(zeta-delta*beta))-min(0,u+c2*(zeta+ delta*beta)); 
+                    
+                    F  = [F1;F2;F3;F4;F5]; % Check F=0
+
+
+
+                    C=(0.5)*(y-Yd)'*M*(y-Yd)+(alpha/2)*(u'*M*u)+ beta * I_M'*(abs(u).^q);
+                    C2=(0.5)*(y-Yd)'*M*(y-Yd)+(alpha/2)*(u'*M*u)+ beta * I_M'*(Hfun(u,gamma,1/q).^q);
+                    Cost = [Cost; C];
+                    DATA=[DATA; sum(u==0),  stopping, C, C2, sqrt(w'*M*w) , norm(F)];
+                    Rownames=[0:iter];
+                    Colnames={ 'Null_c'  'res' 'Cost_f' 'Cost_hub' 'norm_w','norm_F' };
+                    shownicely(Rownames,Colnames,DATA) 
+                    %figure
+                    %hold on
+                    %graficar1(u,n)
+                    %hold on
+                    %hold off
+                    %drawnow
+                     
+        end
+end
+% ----- Algorithm ends here ------
+    
+
+
+% Auxiliar functions
+% ------------------
+
+function [z] = l0(u)
+    z = (u ~= 0);  
+end
+
+function [z] = capped(u, epsilon)    
+    z = min(abs(u)/epsilon, 1);
+end
+
+function [z] = l0reg(t,a)
+    z = 1 - exp(-a * abs(t)); 
+end
+
+function [z] = DC_g(t,a)
+    z = a * abs(t);  
+end
+
+function [z] = DC_h(t,a)
+    z = a * abs(t) - 1 + exp(-a * abs(t));
+end
+
+function [z] = d_h(t,a)
+    z = a*(1-exp(-a*abs(t))).*sign(t);
+end
